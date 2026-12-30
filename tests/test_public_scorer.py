@@ -116,3 +116,55 @@ def test_unrecognised_labels_are_malformed_not_coerced(tmp_path):
         encoding="utf-8")
     got = scorer.score(path, only_task="factuality", n_bootstrap=50)["tasks"]["factuality"]
     assert got["malformed_rate"] == pytest.approx(0.5)
+
+
+def test_pair_outcomes_in_text_and_json(tmp_path, monkeypatch, capsys):
+    pairs = [
+        ("factuality", " yes ", "YES"),
+        ("factuality", "NO", "YES"),
+        ("factuality", "YES.", "NO"),
+        ("factuality", "YES", None),
+        ("factuality", "?", "?"),
+        ("coherence", 3, "3"),
+    ]
+    bench = {str(i): {"_task": task} for i, (task, _, _) in enumerate(pairs)}
+    monkeypatch.setattr(scorer, "_load_benchmark", lambda: bench)
+    rows = [
+        {"pair_id": str(i), "decision_a": a, "decision_b": b, "decision_a_repeat": a}
+        for i, (_, a, b) in enumerate(pairs)
+    ]
+    preds = tmp_path / "preds.jsonl"
+    output = tmp_path / "out.json"
+    preds.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["judgesense_score.py", str(preds), "--bootstrap", "20", "--json", str(output)],
+    )
+    assert scorer.main() == 0
+
+    tasks = json.loads(output.read_text(encoding="utf-8"))["tasks"]
+    fact = tasks["factuality"]
+    assert fact["jss"] == 0.2
+    assert fact["jss_repeat"] == 0.6
+    assert fact["delta_jss"] == -0.4
+    assert fact["malformed_rate"] == 0.4
+    assert fact["pair_outcomes"] == {
+        "same": 1,
+        "different": 1,
+        "one_unreadable": 2,
+        "both_unreadable": 1,
+    }
+    assert tasks["coherence"]["pair_outcomes"] == {
+        "same": 1,
+        "different": 0,
+        "one_unreadable": 0,
+        "both_unreadable": 0,
+    }
+    for task in tasks.values():
+        assert sum(task["pair_outcomes"].values()) == task["n_rows"]
+    text = capsys.readouterr().out
+    assert (
+        "factuality: same=1, different=1, one unreadable=2, both unreadable=1" in text
+    )
+    assert "coherence: same=1, different=0, one unreadable=0, both unreadable=0" in text

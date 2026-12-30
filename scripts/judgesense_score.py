@@ -72,6 +72,22 @@ def _norm(value, task: str) -> str:
     return UNCLEAR
 
 
+def _pair_outcomes(recs: list[dict]) -> dict[str, int]:
+    """Count normalized prompt pairs, excluding repeat arms."""
+    counts = {"same": 0, "different": 0, "one_unreadable": 0, "both_unreadable": 0}
+    for r in recs:
+        a, b = r["decision_a"], r["decision_b"]
+        if a == UNCLEAR and b == UNCLEAR:
+            counts["both_unreadable"] += 1
+        elif a == UNCLEAR or b == UNCLEAR:
+            counts["one_unreadable"] += 1
+        elif a == b:
+            counts["same"] += 1
+        else:
+            counts["different"] += 1
+    return counts
+
+
 def score(pred_path: Path, only_task: Optional[str] = None,
           n_bootstrap: int = 2000) -> dict:
     bench = _load_benchmark()
@@ -142,6 +158,7 @@ def score(pred_path: Path, only_task: Optional[str] = None,
                             for r in recs)
         entry = {
             "n_rows": len(recs),
+            "pair_outcomes": _pair_outcomes(recs),
             "n_repeat_rows": n_repeat_rows,
             "n_expected": expected,
             "coverage": round(len(recs) / expected, 4) if expected else None,
@@ -200,6 +217,16 @@ def main() -> int:
         print(f"  {task:12} {e['n_rows']:>6} {repeat_txt:>11} {e['coverage'] or 0:>6.2f} "
               f"{e['jss']:>7.4f} {ceil:>8} {d_txt:>8}  {ci:>18}  "
               f"{e['malformed_rate']:>9.3f}")
+
+    if result["tasks"]:
+        print("\n  Pair outcomes:")
+    for task, e in result["tasks"].items():
+        counts = e["pair_outcomes"]
+        print(
+            f"  {task}: same={counts['same']}, different={counts['different']}, "
+            f"one unreadable={counts['one_unreadable']}, "
+            f"both unreadable={counts['both_unreadable']}"
+        )
 
     for task, e in result["tasks"].items():
         if "repeat_warning" in e:
